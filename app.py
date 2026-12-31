@@ -5,11 +5,23 @@ import folium
 from streamlit_folium import st_folium
 from datetime import datetime, timezone, timedelta
 
-st.set_page_config(page_title="חיזוי קטיף - הצלת מזון", layout="wide")
-st.markdown("<style>.main, .stApp, div[data-testid='stSidebar'] { direction: rtl; text-align: right; }</style>", unsafe_allow_html=True)
-st.title("🚜 חיזוי חלונות קטיף (משרד החקלאות + Sentinel-2)")
+st.set_page_config(page_title="חיזוי קטיף - הצלת מזון", layout="wide", initial_sidebar_state="collapsed")
 
-# כתובות API רשמיות ומאומתות
+st.markdown("""
+<style>
+.main, .stApp { direction: rtl; text-align: right; }
+section[data-testid="stSidebar"] { display: none !important; }
+button[kind="header"] { display: none !important; }
+div[data-testid="stMetricValue"] { font-size: 1.4rem; }
+div[data-testid="stDataFrame"], div[data-testid="stDataFrame"] * {
+    direction: ltr !important;
+    text-align: left !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
+st.title("🚜 חיזוי חלונות קטיף (הצלת מזון)")
+
 AUTH_URL = "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token"
 STATS_URL = "https://sh.dataspace.copernicus.eu/api/v1/statistics"
 WEATHER_URL = "https://archive-api.open-meteo.com/v1/archive"
@@ -35,7 +47,6 @@ def get_crop_model(name):
 
 @st.cache_data(ttl=86400)
 def discover_moag_layer_url():
-    """מאתר אוטומטית את כתובת ה-REST של שכבת החלקות של משרד החקלאות"""
     search_url = "https://www.arcgis.com/sharing/rest/search"
     queries = [
         'title:"שכבת החלקות החקלאיות" AND type:"Feature Service"',
@@ -106,7 +117,7 @@ def extract_polygon_coords(geom):
 
 def run_scientific_analysis(bbox, centroid, growth_name, up_date_ms, client_id, client_secret):
     if not client_id or not client_secret:
-        return {"ok": False, "error": "חסרים מפתחות גישה ללוויין Sentinel-2 (הזן אותם בסרגל הצד או בהגדרות Secrets)."}
+        return {"ok": False, "error": "חסרים מפתחות גישה ללוויין Sentinel-2 (הזן אותם בהגדרות Secrets או בתיבת ההגדרות)."}
 
     model_key, model = get_crop_model(growth_name)
     if not model:
@@ -263,25 +274,35 @@ def run_scientific_analysis(bbox, centroid, growth_name, up_date_ms, client_id, 
         "series": pd.DataFrame(clean_series)
     }
 
-# --- ממשק המשתמש ---
-st.sidebar.header("🔎 סינון חלקות משרד החקלאות")
-crop_choice = st.sidebar.selectbox("בחר גידול בשטח פתוח:", ("עגבניות", "תפוחי אדמה", "גזר", "אבטיח", "פלפל", "חציל", "כרוב", "אבוקדו", "הדרים", "הכל"))
-district_choice = st.sidebar.selectbox("בחר מרחב גיאוגרפי:", ("הכל", "נגב", "מרכז", "שפלה והר", "צפון"))
-min_dunam = st.sidebar.number_input("שטח מינימלי לחלקה (דונם):", min_value=1, max_value=500, value=5, step=5)
-max_parcels = st.sidebar.slider("כמות חלקות מרבית לטעינה:", min_value=20, max_value=200, value=60, step=20)
+# --- תפריט סינון ראשי מותאם למובייל ולמחשב ---
+with st.expander("🔎 סינון חלקות משרד החקלאות (לחץ לפתיחה/סגירה)", expanded=True):
+    col1, col2 = st.columns(2)
+    with col1:
+        crop_choice = st.selectbox("בחר גידול בשטח פתוח:", ("עגבניות", "תפוחי אדמה", "גזר", "אבטיח", "פלפל", "חציל", "כרוב", "אבוקדו", "הדרים", "הכל"))
+        min_dunam = st.number_input("שטח מינימלי לחלקה (דונם):", min_value=1, max_value=500, value=5, step=5)
+    with col2:
+        district_choice = st.selectbox("בחר מרחב גיאוגרפי:", ("הכל", "נגב", "מרכז", "שפלה והר", "צפון"))
+        max_parcels = st.slider("כמות חלקות מרבית לטעינה:", min_value=20, max_value=200, value=60, step=20)
 
-with st.sidebar.expander("⚙️ הגדרות מתקדמות ומפתחות לוויין", expanded=True):
-    client_id = st.secrets.get("CLIENT_ID", "") if "CLIENT_ID" in st.secrets else st.text_input("Sentinel Client ID", type="password")
-    client_secret = st.secrets.get("CLIENT_SECRET", "") if "CLIENT_SECRET" in st.secrets else st.text_input("Sentinel Client Secret", type="password")
+    has_secrets = ("CLIENT_ID" in st.secrets and "CLIENT_SECRET" in st.secrets)
     default_moag = st.secrets.get("MOAG_URL", "") if "MOAG_URL" in st.secrets else discover_moag_layer_url()
-    moag_url_input = st.text_input("קישור API לשכבת החלקות:", value=default_moag)
+
+    if has_secrets:
+        client_id = st.secrets["CLIENT_ID"]
+        client_secret = st.secrets["CLIENT_SECRET"]
+        moag_url_input = default_moag
+    else:
+        st.caption("⚙️ הגדרות חיבור (למנהלי מערכת):")
+        client_id = st.text_input("Sentinel Client ID", type="password")
+        client_secret = st.text_input("Sentinel Client Secret", type="password")
+        moag_url_input = st.text_input("קישור API לשכבת החלקות:", value=default_moag)
 
 features, err_msg = fetch_moag_parcels(moag_url_input, crop_choice, district_choice, min_dunam, max_parcels)
 if err_msg:
     st.error(err_msg)
     st.stop()
 
-st.success(f"נטענו בהצלחה **{len(features)} חלקות רשמיות** בשטח פתוח ממאגר משרד החקלאות.")
+st.success(f"נטענו **{len(features)} חלקות רשמיות** בשטח פתוח ממאגר משרד החקלאות.")
 
 parcel_records = []
 for f in features:
@@ -311,7 +332,7 @@ if not parcel_records:
     st.stop()
 
 df_display = pd.DataFrame(parcel_records)
-tab1, tab2 = st.tabs(("🗺️ מפת חלקות רשמיות וייצוא לאקסל", "🛰️ ניתוח עומק לחלקה נבחרת"))
+tab1, tab2 = st.tabs(("🗺️ מפת חלקות ורשימה", "🛰️ ניתוח עומק לחלקה"))
 
 with tab1:
     center_lat = sum(r["centroid"][0] for r in parcel_records) / len(parcel_records)
@@ -324,12 +345,12 @@ with tab1:
 
     for r in parcel_records:
         popup_html = (
-            f"<div dir='rtl' style='font-family: Arial; width: 220px;'>"
+            f"<div dir='rtl' style='font-family: Arial; width: 200px;'>"
             f"<b>חלקה מספר: {r['מספר חלקה']}</b><br>"
             f"<b>יישוב:</b> {r['יישוב']} ({r['מועצה']})<br>"
             f"<b>גידול רשום:</b> {r['גידול רשום']}<br>"
             f"<b>שטח:</b> {r['שטח (דונם)']} דונם<br>"
-            f"<b>עדכון משרד החקלאות:</b> {r['עדכון משרד החקלאות']}"
+            f"<b>עדכון:</b> {r['עדכון משרד החקלאות']}"
             f"</div>"
         )
         folium.Polygon(
@@ -338,27 +359,28 @@ with tab1:
             weight=2.5,
             fill=True,
             fill_opacity=0.25,
-            popup=folium.Popup(popup_html, max_width=260),
+            popup=folium.Popup(popup_html, max_width=240),
             tooltip=f"חלקה {r['מספר חלקה']} | {r['גידול רשום']} ({r['יישוב']})"
         ).add_to(m)
-    st_folium(m, width=1100, height=450, returned_objects=[])
+
+    st_folium(m, use_container_width=True, height=400, returned_objects=[])
     export_df = df_display.drop(columns=["up_ms", "rings", "bbox", "centroid"])
     st.dataframe(export_df, use_container_width=True)
     csv_bytes = export_df.to_csv(index=False).encode("utf-8-sig")
     st.download_button(
-        label="📥 הורד רשימת חלקות רשמיות לאקסל (CSV)",
+        label="📥 הורד רשימה לאקסל (CSV)",
         data=csv_bytes,
         file_name=f"moag_parcels_{crop_choice}.csv",
         mime="text/csv"
     )
 
 with tab2:
-    st.subheader("בדיקה מדעית של חלקה מתוך הרשימה (ללא נתוני ברירת מחדל)")
+    st.subheader("בדיקה מדעית של חלקה מהחלל")
     options_map = {f"חלקה {r['מספר חלקה']} – {r['גידול רשום']} ({r['יישוב']}, {r['שטח (דונם)']} דונם)": r for r in parcel_records}
-    chosen_label = st.selectbox("בחר חלקה לניתוח מהחלל:", list(options_map.keys()))
+    chosen_label = st.selectbox("בחר חלקה לניתוח:", list(options_map.keys()))
     selected_parcel = options_map[chosen_label]
-    st.write(f"**נתוני רישום משרד החקלאות:** תאריך עדכון אחרון של החלקה במאגר הממשלתי הוא **{selected_parcel['עדכון משרד החקלאות']}**.")
-    if st.button("🛰️ הפעל ניתוח לוויין (SCL) ואקלים לחלקה זו"):
+    st.write(f"**נתוני משרד החקלאות:** עדכון אחרון ב-**{selected_parcel['עדכון משרד החקלאות']}**.")
+    if st.button("🛰️ הפעל ניתוח לוויין ואקלים לחלקה זו", use_container_width=True):
         with st.spinner("מנקה עננים וצללים, מאתר תחילת מחזור ומחשב ימי מעלה..."):
             res = run_scientific_analysis(
                 selected_parcel["bbox"],
@@ -372,12 +394,13 @@ with tab2:
                 st.error(f"⛔ **החיזוי נעצר מטעמי אמינות:** {res['error']}")
             else:
                 st.success(res["alert"])
-                c1, c2, c3, c4 = st.columns(4)
+                c1, c2 = st.columns(2)
                 c1.metric("חלון קטיף משוער", res["window"])
                 c2.metric("רמת ביטחון מודל", f"{res['confidence']}%")
-                c3.metric("ימי מעלה שנצברו (GDD)", f"{res['gdd']} / {res['gdd_target']}")
+                c3, c4 = st.columns(2)
+                c3.metric("ימי מעלה (GDD)", f"{res['gdd']} / {res['gdd_target']}")
                 c4.metric("NDVI נוכחי (שיא)", f"{res['curr_ndvi']} ({res['peak_ndvi']})")
-                st.info(f"**ניתוח פנולוגי:** {res['biofix_note']} | **מדד לחות צמח (NDMI):** {res['curr_ndmi']}")
-                st.write("**מגמת מדדי לוויין נקיים מעננים ב-120 הימים האחרונים:**")
+                st.info(f"**ניתוח פנולוגי:** {res['biofix_note']} | **לחות צמח (NDMI):** {res['curr_ndmi']}")
+                st.write("**מגמת מדדי לוויין ב-120 הימים האחרונים:**")
                 st.line_chart(res["series"].set_index("date")[["ndvi", "ndmi"]])
 

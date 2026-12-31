@@ -35,7 +35,7 @@ def get_crop_model(name):
 
 @st.cache_data(ttl=86400)
 def discover_moag_layer_url():
-    """מנסה לאתר אוטומטית את כתובת ה-REST של שכבת החלקות של משרד החקלאות"""
+    """מאתר אוטומטית את כתובת ה-REST של שכבת החלקות של משרד החקלאות"""
     search_url = "https://www.arcgis.com/sharing/rest/search"
     queries = [
         'title:"שכבת החלקות החקלאיות" AND type:"Feature Service"',
@@ -57,11 +57,11 @@ def discover_moag_layer_url():
     return ""
 
 @st.cache_data(ttl=3600)
-def fetch_moag_parcels(moag_query_url, crop, district, limit=60):
+def fetch_moag_parcels(moag_query_url, crop, district, min_dunam=5, limit=60):
     if not moag_query_url or not moag_query_url.startswith("http"):
-        return [], "לא הוגדרה כתובת שכבת חלקות תקינה של משרד החקלאות. הדבק את הקישור בסרגל הצד."
+        return [], "לא הוגדרה כתובת שכבת חלקות תקינה של משרד החקלאות."
 
-    wh = ["CoverType = 'שטח פתוח'", "Dunam >= 5"]
+    wh = ["CoverType = 'שטח פתוח'", f"Dunam >= {min_dunam}"]
     if crop != "הכל":
         wh.append(f"GrowthName LIKE '%{crop}%'")
     if district != "הכל":
@@ -82,7 +82,7 @@ def fetch_moag_parcels(moag_query_url, crop, district, limit=60):
         try:
             data = r.json()
         except ValueError:
-            return [], "הקישור שהוזן החזיר דף אינטרנט (HTML) במקום נתוני מפה (JSON). ודא שהכתובת מסתיימת ב-FeatureServer/0/query או MapServer/0/query."
+            return [], "הקישור החזיר דף אינטרנט במקום נתוני מפה (JSON)."
         if "error" in data:
             return [], f"שגיאת שאילתה מהשרת: {data['error'].get('message', 'לא ידוע')}"
         return data.get("features", []), None
@@ -106,7 +106,7 @@ def extract_polygon_coords(geom):
 
 def run_scientific_analysis(bbox, centroid, growth_name, up_date_ms, client_id, client_secret):
     if not client_id or not client_secret:
-        return {"ok": False, "error": "חסרים מפתחות גישה ללוויין Sentinel-2 (הזן בסרגל הצד)."}
+        return {"ok": False, "error": "חסרים מפתחות גישה ללוויין Sentinel-2 (הזן אותם בסרגל הצד או בהגדרות Secrets)."}
 
     model_key, model = get_crop_model(growth_name)
     if not model:
@@ -119,7 +119,7 @@ def run_scientific_analysis(bbox, centroid, growth_name, up_date_ms, client_id, 
             "client_secret": client_secret.strip()
         }, timeout=15)
         if auth_r.status_code != 200:
-            return {"ok": False, "error": f"כשל באימות מול שרת הלוויין Copernicus (קוד {auth_r.status_code})."}
+            return {"ok": False, "error": f"כשל באימות מול שרת הלוויין Copernicus (קוד {auth_r.status_code}). בדוק שהמפתחות תקינים."}
         token = auth_r.json().get("access_token")
     except Exception as e:
         return {"ok": False, "error": f"תקלת רשת מול שרת הלוויין: {e}"}
@@ -264,21 +264,21 @@ def run_scientific_analysis(bbox, centroid, growth_name, up_date_ms, client_id, 
     }
 
 # --- ממשק המשתמש ---
-client_id = st.secrets.get("CLIENT_ID", "") if "CLIENT_ID" in st.secrets else st.sidebar.text_input("Sentinel Client ID", type="password")
-client_secret = st.secrets.get("CLIENT_SECRET", "") if "CLIENT_SECRET" in st.secrets else st.sidebar.text_input("Sentinel Client Secret", type="password")
-
-default_moag = st.secrets.get("MOAG_URL", "") if "MOAG_URL" in st.secrets else discover_moag_layer_url()
-moag_url_input = st.sidebar.text_input("קישור API לשכבת החלקות (משרד החקלאות):", value=default_moag)
-
 st.sidebar.header("🔎 סינון חלקות משרד החקלאות")
 crop_choice = st.sidebar.selectbox("בחר גידול בשטח פתוח:", ("עגבניות", "תפוחי אדמה", "גזר", "אבטיח", "פלפל", "חציל", "כרוב", "אבוקדו", "הדרים", "הכל"))
 district_choice = st.sidebar.selectbox("בחר מרחב גיאוגרפי:", ("הכל", "נגב", "מרכז", "שפלה והר", "צפון"))
+min_dunam = st.sidebar.number_input("שטח מינימלי לחלקה (דונם):", min_value=1, max_value=500, value=5, step=5)
 max_parcels = st.sidebar.slider("כמות חלקות מרבית לטעינה:", min_value=20, max_value=200, value=60, step=20)
 
-features, err_msg = fetch_moag_parcels(moag_url_input, crop_choice, district_choice, max_parcels)
+with st.sidebar.expander("⚙️ הגדרות מתקדמות ומפתחות לוויין", expanded=True):
+    client_id = st.secrets.get("CLIENT_ID", "") if "CLIENT_ID" in st.secrets else st.text_input("Sentinel Client ID", type="password")
+    client_secret = st.secrets.get("CLIENT_SECRET", "") if "CLIENT_SECRET" in st.secrets else st.text_input("Sentinel Client Secret", type="password")
+    default_moag = st.secrets.get("MOAG_URL", "") if "MOAG_URL" in st.secrets else discover_moag_layer_url()
+    moag_url_input = st.text_input("קישור API לשכבת החלקות:", value=default_moag)
+
+features, err_msg = fetch_moag_parcels(moag_url_input, crop_choice, district_choice, min_dunam, max_parcels)
 if err_msg:
     st.error(err_msg)
-    st.info("💡 **איך משיגים את הקישור ב-30 שניות?** היכנס ל-[אתר המידע הפתוח של משרד החקלאות](https://data1-moag.opendata.arcgis.com/), לחץ על **שכבת החלקות החקלאיות** -> **הצג פרטי פריט מלאים (View Full Details)** -> העתק את כתובת ה-**URL / API** (שמסתיימת ב-`FeatureServer/0` או `MapServer/0`) והוסף בסופה `/query`.")
     st.stop()
 
 st.success(f"נטענו בהצלחה **{len(features)} חלקות רשמיות** בשטח פתוח ממאגר משרד החקלאות.")
@@ -291,8 +291,9 @@ for f in features:
         continue
     up_ms = props.get("Up_Date")
     up_str = datetime.fromtimestamp(up_ms / 1000, tz=timezone.utc).strftime("%d/%m/%Y") if up_ms else "לא ידוע"
+    parcel_id = props.get("ID") or props.get("OBJECTID") or props.get("FID") or "לא צוין"
     parcel_records.append({
-        "מספר חלקה": str(props.get("ID", props.get("OBJECTID", ""))),
+        "מספר חלקה": str(parcel_id),
         "יישוב": props.get("YeshuvName", ""),
         "מועצה": props.get("Moatza", ""),
         "מרחב": props.get("GeoDistrictName", ""),
@@ -316,9 +317,14 @@ with tab1:
     center_lat = sum(r["centroid"][0] for r in parcel_records) / len(parcel_records)
     center_lon = sum(r["centroid"][1] for r in parcel_records) / len(parcel_records)
     m = folium.Map(location=(center_lat, center_lon), zoom_start=9, tiles=SATELLITE_TILES, attr="Esri Satellite")
+    
+    all_lats = [r["centroid"][0] for r in parcel_records]
+    all_lons = [r["centroid"][1] for r in parcel_records]
+    m.fit_bounds([[min(all_lats), min(all_lons)], [max(all_lats), max(all_lons)]])
+
     for r in parcel_records:
         popup_html = (
-            f"<div>"
+            f"<div dir='rtl' style='font-family: Arial; width: 220px;'>"
             f"<b>חלקה מספר: {r['מספר חלקה']}</b><br>"
             f"<b>יישוב:</b> {r['יישוב']} ({r['מועצה']})<br>"
             f"<b>גידול רשום:</b> {r['גידול רשום']}<br>"

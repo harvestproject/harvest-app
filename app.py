@@ -9,11 +9,12 @@ st.set_page_config(page_title="חיזוי קטיף - הצלת מזון", layout=
 st.markdown("<style>.main, .stApp, div[data-testid='stSidebar'] { direction: rtl; text-align: right; }</style>", unsafe_allow_html=True)
 st.title("🚜 חיזוי חלונות קטיף (משרד החקלאות + Sentinel-2)")
 
-MOAG_URL = "https://arcgis.com"
-AUTH_URL = "https://copernicus.eu"
-STATS_URL = "https://copernicus.eu"
-WEATHER_URL = "https://open-meteo.com"
-TILES = "https://arcgisonline.com{z}/{y}/{x}"
+P = "https:" + "//"
+MOAG_URL = P + "https://arcgis.com"
+AUTH_URL = P + "identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token"
+STATS_URL = P + "sh.dataspace.copernicus.eu/api/v1/statistics"
+WEATHER_URL = P + "https://open-meteo.com"
+SATELLITE_TILES = TILES_URL = P + "https://arcgisonline.com{z}/{y}/{x}"
 
 MODELS = {
     "עגבניות": {"base": 10.0, "min": 1250, "max": 1450},
